@@ -53,38 +53,12 @@ vel_obs0 = np.max(data["vel"])
 lat = 34.0 + (51.0 + 14.50 / 60.0) / 60.0
 lon = 136.0 + (06.0 + 20.24 / 60.0) / 60.0
 
-atm = metablate.atmosphere.AtmPymsis()
-dens = atm.density(
-    time=np.datetime64("2018-07-28T00:00:00"),
-    lat=np.array([lat]),
-    lon=np.array([lon]),
-    alt=data["alt"],
-)
-atm_density = dens["Total"].values.squeeze()
-dry_air_R = 287.05
-Earth_mass = 5.97219e24
-Earth_radius = 6371e3
-grav_acceleration = lambda h: constants.G * Earth_mass / (Earth_radius + h) ** 2
-scale_heights = dry_air_R * dens["Temperature"].values.squeeze() / grav_acceleration(data["alt"])
-h0 = np.mean(scale_heights)
-
-mid_alt = (np.max(data["alt"]) + np.min(data["alt"])) / 2
 alt = np.linspace(np.min(data["alt"]), np.max(data["alt"]), 1000)
-dens = atm.density(
-    time=np.datetime64("2018-07-28T00:00:00"),
-    lat=np.array([lat]),
-    lon=np.array([lon]),
-    alt=alt,
+atm = metablate.atmosphere.AtmPymsis()
+proxy_surface_density, h0, dens = alpha_beta.fit_local_isothermal_atmosphere(
+    alt, atm, lat, lon, time=np.datetime64("2018-07-28T00:00:00")
 )
 atm_density = dens["Total"].values.squeeze()
-dens_mid = atm.density(
-    time=np.datetime64("2018-07-28T00:00:00"),
-    lat=np.array([lat]),
-    lon=np.array([lon]),
-    alt=np.array([mid_alt]),
-)
-dens_tot_mid = dens_mid["Total"].values.squeeze()
-proxy_surface_density = dens_tot_mid * np.exp(mid_alt / h0)
 
 fig, axes = plt.subplots(2, 1)
 axes[0].semilogx(atm_density, alt * 1e-3, label="MSIS")

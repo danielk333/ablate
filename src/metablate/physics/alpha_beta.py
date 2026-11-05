@@ -7,9 +7,11 @@ import numpy as np
 import scipy.interpolate as sci
 import scipy.optimize as sco
 import scipy.special as scs
+from scipy import constants
 
 from ..types import (
     ArrayLike,
+    AtmosphereData,
     Bounds,
     Kwargs,
     NDArray,
@@ -19,6 +21,9 @@ from ..types import (
 
 if TYPE_CHECKING:
     from ..atmosphere import Atmosphere
+
+EARTH_MASS = 5.97219e24
+EARTH_RADIUS = 6371e3
 
 
 def alpha_direct(
@@ -727,3 +732,30 @@ def velocity_smoother_mov_avg(velocity: NDArray_N, window: int = 7) -> NDArray_N
     movavg = np.cumsum(velocity)
     movavg[window:] = movavg[window:] - movavg[:-window]
     return movavg[(window - 1) :] / window
+
+
+def fit_local_isothermal_atmosphere(
+    alt: NDArray_N,
+    atm: Atmosphere,
+    lat: Numeric,
+    lon: Numeric,
+    time: np.datetime64,
+    dry_air_R: float = 287.05,
+) -> tuple[float, float, AtmosphereData]:
+    if isinstance(lat, float):
+        lat = np.array([lat])
+    if isinstance(lon, float):
+        lon = np.array([lon])
+
+    dens = atm.density(time=time, lat=lat, lon=lon, alt=alt)
+    atm_density = dens["Total"].values.squeeze()
+    grav_acceleration = constants.G * EARTH_MASS / (EARTH_RADIUS + alt) ** 2
+    scale_heights = dry_air_R * dens["Temperature"].values.squeeze() / grav_acceleration
+    scale_height = np.mean(scale_heights)
+
+    mid_alt = (np.max(alt) + np.min(alt)) / 2
+    mid_alt_index = np.argmin(np.abs(alt - mid_alt))
+    dens_tot_mid = atm_density[mid_alt_index]
+    proxy_surface_density = dens_tot_mid * np.exp(mid_alt / scale_height)
+
+    return proxy_surface_density, scale_height, dens

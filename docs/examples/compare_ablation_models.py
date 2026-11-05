@@ -2,9 +2,9 @@
 Comparison of ablation models
 =============================
 
-Compare three ablation models using the same meteoroid material, mass,
-geometry, entry state, and aerodynamic coefficients. Kero--Szasz and Simple
-Ablation use their native MSIS atmosphere, while Alpha--Beta necessarily uses
+Compare ablation models using the same meteoroid material, mass,
+geometry, entry state, and aerodynamic coefficients. Kero-Szasz and Simple
+Ablation use their native MSIS atmosphere, while Alpha-Beta necessarily uses
 its analytic exponential atmosphere.
 """
 
