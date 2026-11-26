@@ -5,6 +5,13 @@ from metablate import material
 from metablate.physics import thermal_ablation
 
 
+def test_evaporation_shielding_integrals_at_zero_evaporated_speed():
+    # At u_e=0, integrating in c=cos(theta) gives Q_star=(3+4+2-1/5)/48.
+    q_star, q0 = thermal_ablation._heat_evaporation_integrals(0.0, 1000)
+    assert q_star == pytest.approx(11 / 60, rel=2e-6)
+    assert q0 == pytest.approx(0.5, rel=2e-6)
+
+
 def test_thermal_accommodation_matches_published_iron_value():
     # Silber et al. (2018), Sect. 2.1, state an accommodation coefficient
     # of 0.75 for iron. https://doi.org/10.1016/j.asr.2018.05.010

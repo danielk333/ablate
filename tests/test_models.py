@@ -40,6 +40,21 @@ def test_ablation_options_default_to_material_objects():
     assert isinstance(SMV_Options().material, Material)
 
 
+@pytest.mark.parametrize("direction, projected_fraction", [([0, 1, 0], 0), ([-0.6, 0.8, 0], 0.6)])
+def test_kero_gravity_changes_speed_along_the_trajectory(direction, projected_fraction):
+    from spacecoords.constants import WGS84
+
+    from metablate.models.kero_szasz_2008 import KeroSzaszOptions, diff_eq_rhs
+
+    radius = 6.5e6
+    rhs = diff_eq_rhs(
+        0, np.array([60e3, 1e-6, 0, 290]), 0.0, 0.0,
+        np.datetime64("2005-09-22"), np.array([radius, 0, 0]), np.array(direction),
+        KeroSzaszOptions(atmosphere=_ConstantAtmosphere()),
+    )
+    assert rhs[0] == pytest.approx(projected_fraction * WGS84.GM / radius**2)
+
+
 def test_linear_constant_velocity_model_shapes_and_values():
     times = np.array([0.0, 1.0, 2.0])
     options = LinearConstantOptions(evaluation_times=times)
@@ -73,6 +88,7 @@ def test_kero_szasz_short_deterministic_run_with_fixed_coefficients(sputtering):
     pytest.importorskip("spacecoords")
 
     from spacecoords import frames
+
     from metablate.models.kero_szasz_2008 import (
         KeroSzasz2008,
         KeroSzaszInitialState,
