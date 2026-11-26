@@ -97,32 +97,26 @@ def temperature_rate_hill_et_al_2005(
     - `Lambda` = heat transfer coefficient
     - `rho_tot`= total atmospheric mass density
     - `vel` = meteoroid velocity
-    - `kb` = Stefan-Bolzmann constant
+    - `sigma` = Stefan-Boltzmann constant
     - `T` = meteoroid temperature
     - `Ta` = effective atmospheric temperature
     - `L` = latent heat of fusion + vapourization
     - `thermal_ablation` = mass loss due to thermal ablation
 
-    [1^]: Hill et al.: High geocentric velocity meteor ablation, A&A 444 p. 615-624 (2005)
-    [2^]: Love & Brownlee (? todo)
+    [^1]: Hill et al.: High geocentric velocity meteor ablation, A&A 444 p. 615-624 (2005)
+    [^2]: Love & Brownlee (# TODO what is the full reference)
+    [^3]: Kero J (2008) High-resolution meteor exploration with tristatic radar methods.
+        IRF Scientific Report 293, Sect. 3.7, Eqs. 41-42.
+        https://www.diva-portal.org/smash/get/diva2:141525/FULLTEXT01.pdf
 
     """
 
-    # -- variables
-    kB = constants.value("Boltzmann constant")  # [J/K]
-
-    rho_m = material_data.bulk_density
-    c = material_data.specific_heat
-    L = material_data.latent_heat_of_fusion_vapourization
-
-    coef0 = 0.5 * Lambda * atm_total_mass_density * velocity**3
-    coef0 -= 4 * kB * emissivity * (temperature**4 - atm_temperature**4)
-    coef0 += L / shape_factor * (rho_m / mass) ** (2.0 / 3.0) * (-mass_loss_thermal_ablation)
-
-    coef1 = c * mass ** (1.0 / 3.0) * rho_m ** (2.0 / 3.0)
-
-    dTdt = (shape_factor / coef1) * coef0
-    return dTdt
+    # Kero Eq. 42 [^3], expressed as powers in W and using a positive thermal mass loss.
+    area = shape_factor * (mass / material_data.bulk_density) ** (2 / 3)
+    heating = 0.5 * Lambda * atm_total_mass_density * velocity**3 * area
+    radiation = 4 * area * constants.Stefan_Boltzmann * emissivity * (temperature**4 - atm_temperature**4)
+    vaporization = material_data.latent_heat_of_fusion_vapourization * mass_loss_thermal_ablation
+    return (heating - radiation - vaporization) / (mass * material_data.specific_heat)
 
 
 def heat_transfer_bronshten_1983(
@@ -630,10 +624,10 @@ def _heat_reflection_integrals(u_s: Numeric, res: int) -> tuple[float, float]:
         * (8 - 7 * np.cos(theta0) + 2 * np.cos(theta0) ** 2 - np.cos(theta0) ** 3)
     )
 
-    Q0 = _trapezoid(theta0, _G)
+    Q0 = _trapezoid(_G, theta0)
 
     # integrating q_prim over theta0 from 0 - pi/2; Bronshten p. 69, eq. 10.10 and Bronshten I eq. 11
-    Q_prim = _trapezoid(theta0, _Gp)
+    Q_prim = _trapezoid(_Gp, theta0)
 
     return Q0, Q_prim
 
@@ -648,9 +642,9 @@ def _heat_evaporation_integrals(u_e: Numeric, res: int) -> tuple[float, float]:
     ) ** 2 * (8 - 7 * np.cos(theta0) + 2 * np.cos(theta0) ** 2 - np.cos(theta0) ** 3)
 
     # same as Q_star but for evaporated molecules, i.e. using u_e instead of u_s
-    Q_star_e = _trapezoid(theta0, _H)
+    Q_star_e = _trapezoid(_H, theta0)
     # same as Q0 but for evaporated molecues, i.e. using u_e instead of u_s
-    Q0_e = _trapezoid(theta0, np.sin(theta0) * np.cos(theta0) * (1 - u_e**2))
+    Q0_e = _trapezoid(np.sin(theta0) * np.cos(theta0) * (1 - u_e**2), theta0)
 
     return Q_star_e, Q0_e
 
@@ -676,9 +670,9 @@ def _drag_reflection_integrals(u_s: Numeric, res: int) -> tuple[float, float]:
         + u_s / 24.0 * (1 + np.cos(theta0)) ** 2 * (4 - 2 * np.cos(theta0) + np.cos(theta0) ** 2)
     )
 
-    P0 = _trapezoid(theta0, _F)
+    P0 = _trapezoid(_F, theta0)
 
     # integrating p_prim over theta0 from 0 - pi/2, Bronshten p. 71
-    P_prim = _trapezoid(theta0, _Fp)
+    P_prim = _trapezoid(_Fp, theta0)
 
     return P0, P_prim
