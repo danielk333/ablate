@@ -1,8 +1,11 @@
-from . import alpha_beta
-from . import luminosity
-from . import sputtering
-from . import thermal_ablation
-from . import ballistic
-from . import aerodynamics
-from . import plasma_production
-from . import spheres
+from . import (
+    aerodynamics,
+    alpha_beta,
+    ballistic,
+    guttormsen_2020,
+    luminosity,
+    plasma_production,
+    spheres,
+    sputtering,
+    thermal_ablation,
+)

@@ -10,7 +10,7 @@ Parameters:
 - temperature0 = 290 [K]: Meteoroid temperature at starting height
 - shape_factor = 1.21 [1]: Shape is assumed to be a sphere.
 - emissivity = 0.9 [1]: Hill et al.; Love & Brownlee: 1; (metal oxides)
-- sputtering = True [bool]: If sputtering is used in mass loss calculation.
+- sputtering = False [bool]: If sputtering is used in mass loss calculation.
 - Gamma = None [1]: Drag coefficient, if :code:`None` it is dynamically
     calculated assuming a transition from (and including) free molecular
     flow to a (and not including) shock regime. Otherwise assumed a
@@ -83,14 +83,22 @@ class KeroSzaszInitialState:
 
 @dataclass
 class KeroSzaszResults(Results):
+    """Trajectory and signed mass derivatives in kg/s."""
+
     t: NDArray_N
     distance: NDArray_N
     velocity: NDArray_N
     mass: NDArray_N
-    massloss: NDArray_N
     temperature: NDArray_N
     position_ecef: NDArray_3xN
     velocity_ecef: NDArray_3xN
+    thermal_massloss: NDArray_N
+    sputtering_massloss: NDArray_N  # zero when sputtering is disabled
+
+    @property
+    def massloss(self) -> NDArray_N:
+        """Total signed mass derivative [kg/s]."""
+        return self.thermal_massloss + self.sputtering_massloss
 
 
 class KeroSzasz2008(MeteorModel[KeroSzaszInitialState, KeroSzaszOptions, KeroSzaszResults]):
@@ -128,15 +136,14 @@ class KeroSzasz2008(MeteorModel[KeroSzaszInitialState, KeroSzaszOptions, KeroSza
 
         Returns
         -------
-        xarray.Dataset
-            mass, velocity, position, temperature, ecef_x, ecef_y, ecef_z, altitude as variables.
+        KeroSzaszResults
+            The trajectory and signed thermal, sputtering and total mass derivatives
+            [kg/s] at each solver output.
 
         Notes
         -----
-        This function is based on `calc_sput.m` which was used to verify the
-        sputtering described in Rogers et al.: Mass loss due to sputtering and
-        thermal processes in meteoroid ablation,
-        Planetary and Space Science 53 p. 1341-1354 (2005).
+        With sputtering enabled, the mass derivative includes both thermal ablation
+        and sputtering, as in Kero (2008), Sect. 3.4.
 
         TODO: Add additional dynamical parameters to data structure e.g.
         lambda and gamma if they are not constant
@@ -203,29 +210,17 @@ class KeroSzasz2008(MeteorModel[KeroSzaszInitialState, KeroSzaszOptions, KeroSza
             material_data=self.options.material,
             shape_factor=self.options.shape_factor,
         )
+        thermal_massloss = np.asarray(dmdt_a)
+        sputtering_massloss = np.zeros_like(thermal_massloss)
         if self.options.sputtering:
-            dmdt_s = 0.0
-            ## TODO: fix this to also compute sputtering and maybe return them as two different
-            # outputs
-
-            # s_to_geo(s: float) -> NDArray_N:
-            # atm = options.atmosphere.density(
-            #     time=epoch + np.timedelta64(int(ivp_result.t * 1e6), "us"),
-            #     lat=lat,
-            #     lon=lon,
-            #     alt=alt,
-            #     mass_densities=False,
-            #     **options.atmosphere_kwargs,
-            # )
-            # dmdt_s = physics.sputtering.sputtering_kero_szasz_2008(
-            #     mass=ivp_result.y[1, :],
-            #     velocity=ivp_result.y[0, :],
-            #     material_data=self.options.material,
-            #     density=atm,
-            # )
-        else:
-            dmdt_s = 0.0
-        dmdt = np.asarray(dmdt_a + dmdt_s)
+            for i, t in enumerate(ivp_result.t):
+                _, sputtering_massloss[i] = _sputtering_at_state(
+                    self.options,
+                    parameters.epoch + np.timedelta64(int(t * 1e6), "us"),
+                    position_ecef[:, i],
+                    ivp_result.y[1, i],
+                    ivp_result.y[0, i],
+                )
 
         return KeroSzaszResults(
             runtime=time.perf_counter() - t0,
@@ -233,11 +228,29 @@ class KeroSzasz2008(MeteorModel[KeroSzaszInitialState, KeroSzaszOptions, KeroSza
             distance=ivp_result.y[2, :],
             velocity=ivp_result.y[0, :],
             mass=ivp_result.y[1, :],
-            massloss=dmdt,
             temperature=ivp_result.y[3, :],
             position_ecef=position_ecef,
             velocity_ecef=velocity_ecef,
+            thermal_massloss=thermal_massloss,
+            sputtering_massloss=sputtering_massloss,
         )
+
+
+def _sputtering_at_state(
+    options: KeroSzaszOptions,
+    time: np.datetime64,
+    position_ecef: NDArray_3,
+    mass: float,
+    velocity: float,
+) -> tuple[float, float]:
+    x, y, z = position_ecef
+    lat, lon, alt = frames.ecef_to_geodetic_wgs84(x, y, z, degrees=True)
+    kwargs = {**options.atmosphere_kwargs, "mass_densities": False}
+    atm = options.atmosphere.density(time=time, lat=lat, lon=lon, alt=alt, **kwargs)
+    dmdt = physics.sputtering.sputtering_kero_szasz_2008(
+        mass, velocity, options.material, atm, options.shape_factor
+    )
+    return float(atm["Total"].values.item()), float(dmdt)
 
 
 def diff_eq_rhs(
@@ -264,28 +277,17 @@ def diff_eq_rhs(
 
     # meteoroid height above earth surface
     point_ecef = reference_ecef + v_dir_ecef * s
-    lat, lon, alt = frames.ecef_to_geodetic_wgs84(point_ecef[0], point_ecef[1], point_ecef[2], degrees=True)
     r = np.linalg.norm(point_ecef)
+    time = epoch + np.timedelta64(int(t * 1e6), "us")
 
+    rho_tot: Numeric
     if options.sputtering:
-        atm = options.atmosphere.density(
-            time=epoch + np.timedelta64(int(t * 1e6), "us"),
-            lat=lat,
-            lon=lon,
-            alt=alt,
-            mass_densities=False,
-            **options.atmosphere_kwargs,
-        )
-        rho_tot = atm["Total"].values.squeeze()
-        dmdt_s = physics.sputtering.sputtering_kero_szasz_2008(
-            mass=mass,
-            velocity=vel,
-            material_data=options.material,
-            density=atm,
-        )
+        rho_tot, dmdt_s = _sputtering_at_state(options, time, point_ecef, mass, vel)
     else:
+        x, y_coord, z = point_ecef
+        lat, lon, alt = frames.ecef_to_geodetic_wgs84(x, y_coord, z, degrees=True)
         rho_tot = options.atmosphere.total_density(
-            time=epoch + np.timedelta64(int(t * 1e6), "us"),
+            time=time,
             lat=lat,
             lon=lon,
             alt=alt,
@@ -308,7 +310,7 @@ def diff_eq_rhs(
             temperature=temp,
             material_data=options.material,
             atm_total_number_density=N_rho_tot,
-            mass_loss_thermal_ablation=dmdt_a,
+            mass_loss_thermal_ablation=-dmdt_a,
             atm_mean_mass=options.atmosphere.mean_mass,
             res=options.integral_resolution,
         )
@@ -333,9 +335,9 @@ def diff_eq_rhs(
         / (mass ** (1.0 / 3.0) * options.material.bulk_density ** (2.0 / 3.0))
     )  # [m/s2] drag equation (because of conservation of linear momentum):
 
-    # TODO: add bending of trajectory due to gravity - easy via angle equations in stulov
-    # decelearation=Drag_coeff*shape_factor*atm_dens*vel/(mass^1/2 * meteoroid_dens^2/3)
-    dvdt_g = WGS84.GM / (r**2)  # [m/s2] acceleration due to earth gravitaion
+    # TODO: Evolve the trajectory angle under gravity using the Stulov equations.
+    # Project central gravity onto the fixed trajectory to obtain the speed derivative.
+    dvdt_g = -WGS84.GM * np.dot(point_ecef, v_dir_ecef) / r**3
     dvdt = dvdt_d + dvdt_g
 
     # -- Differential equation for the displacement to solve
