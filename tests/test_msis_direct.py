@@ -12,9 +12,10 @@ POINT = {"time": np.datetime64("2020-03-20T12:34:56.123456"), "lat": 67.89, "lon
 NAMES = ["Total", "N2", "O2", "O", "He", "H", "Ar", "N", "AnomalousO", "NO", "Temperature"]
 
 
-def _historical_weather(dates: ArrayLike) -> tuple[NDArray, NDArray, NDArray]:
+def _historical_weather(dates: ArrayLike, interpolate: bool = False) -> tuple[NDArray, NDArray, NDArray]:
+    # PyMSIS 0.13 forwards this flag even for the default step-function sampling.
+    assert not interpolate
     # Synthetic daily indices exercise the lookup path without a PyMSIS data download.
-    # This is to prevent network issues with tests in CI
     days = np.atleast_1d(dates).astype("datetime64[D]")
     index = (days - POINT["time"].astype("datetime64[D]")).astype(int)
     flux = np.array([73.0, 89.0])
