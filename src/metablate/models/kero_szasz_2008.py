@@ -1,25 +1,17 @@
-"""Model implemented in:
+"""Single-body ablation and fixed-direction trajectory from Kero (2008).
 
-Kero, J., Szasz, C., Pellinen-Wannberg, A., Wannberg, G., Westman, A., and Meisel, D. D. (2008).
-Determination of meteoroid physical properties from tristatic radar observations.
-Annales Geophysicae
+The model combines thermal ablation and the energy balance of Hill et al.
+(2005) with the Rogers et al. (2005) implementation of the Tielens et al.
+(1994) sputtering law. Kero (2008), Sects. 3.4-3.7, describes how the
+equations were combined for the EISCAT trajectory fits.[^1][^2][^3]
 
-# TODO FIX THIS TEXT
-Parameters:
-
-- temperature0 = 290 [K]: Meteoroid temperature at starting height
-- shape_factor = 1.21 [1]: Shape is assumed to be a sphere.
-- emissivity = 0.9 [1]: Hill et al.; Love & Brownlee: 1; (metal oxides)
-- sputtering = False [bool]: If sputtering is used in mass loss calculation.
-- Gamma = None [1]: Drag coefficient, if :code:`None` it is dynamically
-    calculated assuming a transition from (and including) free molecular
-    flow to a (and not including) shock regime. Otherwise assumed a
-    constant with the given value.
-- Lambda = None [1]: Heat transfer coefficient, if :code:`None` it is
-    dynamically calculated assuming a transition from (and including)
-    free molecular flow to a (and not including) shock regime.
-    Otherwise assumed a constant with the given value.
-
+[^1]: Kero J (2008) High-resolution meteor exploration with tristatic radar methods.
+    https://www.diva-portal.org/smash/get/diva2:141525/FULLTEXT01.pdf
+[^2]: Hill KA, Rogers LA, Hawkes RL (2005) High geocentric velocity meteor ablation.
+    Astron Astrophys 444:615-624. https://doi.org/10.1051/0004-6361:20053053
+[^3]: Rogers LA, Hill KA, Hawkes RL (2005) Mass loss due to sputtering and thermal
+    processes in meteoroid ablation. Planet Space Sci 53:1341-1354.
+    https://doi.org/10.1016/j.pss.2005.07.002
 """
 
 from __future__ import annotations
@@ -53,6 +45,13 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class KeroSzaszOptions(Options):
+    """Configure the trajectory and its active mass-loss mechanisms.
+
+    ``thermal_ablation=False`` freezes the temperature at its initial value,
+    as in the original MATLAB sputtering-only mode. Dynamic drag still uses
+    that temperature. The `sputtering` switch controls sputtering independently.
+    """
+
     integral_resolution: int = 100
     minimum_mass: float = 1e-11  # [kg]
     max_step_size: float = 5e-3  # [s]
@@ -68,6 +67,7 @@ class KeroSzaszOptions(Options):
     material: Material = field(default_factory=lambda: material.get("cometary", as_dict=False))
     shape_factor: float = 1.21  # [1]
     emissivity: float = 0.9  # [1]
+    thermal_ablation: bool = True
 
 
 @dataclass
@@ -109,41 +109,13 @@ class KeroSzasz2008(MeteorModel[KeroSzaszInitialState, KeroSzaszOptions, KeroSza
         self.options = options
 
     def run(self, parameters: KeroSzaszInitialState) -> KeroSzaszResults:
-        """Runs the ablation model.
+        """Integrate along the line defined by the initial state's ECEF position and velocity.
 
-        TODO: update this docstring
-
-        Parameters
-        ----------
-        velocity0 : float or numpy.ndarray
-            Meteoroid initial velocity [m/s]
-        mass0 : float or numpy.ndarray
-            Meteoroid initial mass [kg]
-        altitude0 : float or numpy.ndarray
-            Meteoroid initial altitude [m]
-        zenith_ang : float or numpy.ndarray
-            Zenith angle of the trajectory (-velocity vector) w.r.t reference point [deg]
-        azimuth_ang : float or numpy.ndarray
-            Azimuthal angle east of north of the trajectory (-velocity vector) w.r.t reference point [deg]
-        material_data : dict
-            Meteoroid material data, see [`material_data`][ablate.functions.material.material_data].
-        lat : float or numpy.ndarray
-            Geographic latitude in degrees of reference point on the meteoroid trajectory
-        lon : float or numpy.ndarray
-            Geographic longitude in degrees of reference point on the meteoroid trajectory
-        alt : float or numpy.ndarray
-            Altitude above geoid in meters of reference point on the meteoroid trajectory
-
-        Returns
-        -------
-        KeroSzaszResults
-            The trajectory and signed thermal, sputtering and total mass derivatives
-            [kg/s] at each solver output.
-
-        Notes
-        -----
-        With sputtering enabled, the mass derivative includes both thermal ablation
-        and sputtering, as in Kero (2008), Sect. 3.4.
+        The solver starts at the altitude in the options. The initial state
+        provides the epoch, speed, mass and drag and heat transfer coefficients.
+        Results report signed thermal and sputtering mass derivatives [kg/s] at
+        each solver output. Set ``thermal_ablation`` to false in the options to
+        emulate the MATLAB sputtering-only mode.
 
         TODO: Add additional dynamical parameters to data structure e.g.
         lambda and gamma if they are not constant
@@ -204,13 +176,14 @@ class KeroSzasz2008(MeteorModel[KeroSzaszInitialState, KeroSzaszOptions, KeroSza
         position_ecef = parameters.position_ecef[:, None] + v_dir[:, None] * ivp_result.y[2, :][None, :]
         velocity_ecef = v_dir[:, None] * ivp_result.y[0, :][None, :]
 
-        dmdt_a = physics.thermal_ablation.thermal_ablation_hill_et_al_2005(
-            mass=ivp_result.y[1, :],
-            temperature=ivp_result.y[3, :],
-            material_data=self.options.material,
-            shape_factor=self.options.shape_factor,
-        )
-        thermal_massloss = np.asarray(dmdt_a)
+        thermal_massloss = np.zeros_like(ivp_result.t)
+        if self.options.thermal_ablation:
+            thermal_massloss = np.asarray(physics.thermal_ablation.thermal_ablation_hill_et_al_2005(
+                mass=ivp_result.y[1, :],
+                temperature=ivp_result.y[3, :],
+                material_data=self.options.material,
+                shape_factor=self.options.shape_factor,
+            ))
         sputtering_massloss = np.zeros_like(thermal_massloss)
         if self.options.sputtering:
             for i, t in enumerate(ivp_result.t):
@@ -247,7 +220,7 @@ def _sputtering_at_state(
     lat, lon, alt = frames.ecef_to_geodetic_wgs84(x, y, z, degrees=True)
     kwargs = {**options.atmosphere_kwargs, "mass_densities": False}
     atm = options.atmosphere.density(time=time, lat=lat, lon=lon, alt=alt, **kwargs)
-    dmdt = physics.sputtering.sputtering_kero_szasz_2008(
+    dmdt = physics.sputtering.sputtering_rogers_et_al_2005(
         mass, velocity, options.material, atm, options.shape_factor
     )
     return float(atm["Total"].values.item()), float(dmdt)
@@ -296,23 +269,37 @@ def diff_eq_rhs(
         dmdt_s = 0.0
     N_rho_tot = rho_tot / options.atmosphere.mean_mass
 
-    dmdt_a = physics.thermal_ablation.thermal_ablation_hill_et_al_2005(
-        mass=mass,
-        temperature=temp,
-        material_data=options.material,
-        shape_factor=options.shape_factor,
-    )
-
-    if heat_transfer_coefficient is None:
-        heat_transfer_coefficient = physics.thermal_ablation.heat_transfer_bronshten_1983(
+    dmdt_a: Numeric = 0.0
+    dTdt: Numeric = 0.0
+    if options.thermal_ablation:
+        dmdt_a = physics.thermal_ablation.thermal_ablation_hill_et_al_2005(
+            mass=mass,
+            temperature=temp,
+            material_data=options.material,
+            shape_factor=options.shape_factor,
+        )
+        if heat_transfer_coefficient is None:
+            heat_transfer_coefficient = physics.thermal_ablation.heat_transfer_bronshten_1983(
+                mass=mass,
+                velocity=vel,
+                temperature=temp,
+                material_data=options.material,
+                atm_total_number_density=N_rho_tot,
+                mass_loss_thermal_ablation=-dmdt_a,
+                atm_mean_mass=options.atmosphere.mean_mass,
+                res=options.integral_resolution,
+            )
+        dTdt = physics.thermal_ablation.temperature_rate_hill_et_al_2005(
             mass=mass,
             velocity=vel,
             temperature=temp,
             material_data=options.material,
-            atm_total_number_density=N_rho_tot,
+            shape_factor=options.shape_factor,
+            atm_total_mass_density=rho_tot,
             mass_loss_thermal_ablation=-dmdt_a,
-            atm_mean_mass=options.atmosphere.mean_mass,
-            res=options.integral_resolution,
+            Lambda=heat_transfer_coefficient,
+            atm_temperature=options.effective_atmospheric_temperature,
+            emissivity=options.emissivity,
         )
 
     if drag_coefficient is None:
@@ -343,39 +330,8 @@ def diff_eq_rhs(
     # -- Differential equation for the displacement to solve
     dsdt = vel  # range from the common volume along the meteoroid trajectory
 
-    dTdt = physics.thermal_ablation.temperature_rate_hill_et_al_2005(
-        mass=mass,
-        velocity=vel,
-        temperature=temp,
-        material_data=options.material,
-        shape_factor=options.shape_factor,
-        atm_total_mass_density=rho_tot,
-        mass_loss_thermal_ablation=-dmdt_a,
-        Lambda=heat_transfer_coefficient,
-        atm_temperature=options.effective_atmospheric_temperature,
-        emissivity=options.emissivity,
-    )
-
     dmdt = dmdt_a + dmdt_s  # total mass loss
 
-    # logger.debug(f"dmdt sputtering: {dmdt_s} kg/s")
-    # logger.debug(f"dmdt ablation  : {dmdt_a} kg/s")
-    # logger.debug(f"Position: {point_ecef * 1e-3} km")
-    # logger.debug(f"lat = {lat}, lon = {lon}, {alt * 1e-3} km")
-    # logger.debug(f"t0 + {t} s: ")
-    # logger.debug(f"vel = {vel * 1e-3} km/s, traj-s = {s * 1e-3} km, mass = {mass} kg, temp = {temp} K")
-    # logger.debug(f"altitude = {alt * 1e-3} km")
-    # logger.debug(
-    #     f"DERIVS: vel = {dvdt * 1e-3} km/s^2, traj-s = {dsdt * 1e-3}"
-    #     f"km/s, mass = {dmdt} kg/s, temp = {dTdt} K/s"
-    # )
-    # if np.isnan(dTdt):
-    #     breakpoint()
-    # exit()
-
     ret = np.array([dvdt, dmdt, dsdt, dTdt], dtype=np.float64)
-
-    # TODO: make this return aux variables such as massloss and then wrap it in a iterator and return
-    # only derivs for diff eq solving - that makes it easy to extract the aux variables later
 
     return ret

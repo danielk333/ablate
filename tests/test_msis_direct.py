@@ -5,10 +5,22 @@ import pytest
 from pymsis import msis
 
 from metablate.atmosphere import AtmPymsis
+from metablate.types import ArrayLike, NDArray
 
-FIXED = dict(f107=70.0, f107s=80.0, aps=[[4, 5, 6, 7, 8, 9, 10]])
-POINT = dict(time=np.datetime64("2020-03-20T12:34:56.123456"), lat=67.89, lon=21.1, alt=100e3)
+FIXED = {"f107": 70.0, "f107s": 80.0, "aps": [[4, 5, 6, 7, 8, 9, 10]]}
+POINT = {"time": np.datetime64("2020-03-20T12:34:56.123456"), "lat": 67.89, "lon": 21.1, "alt": 100e3}
 NAMES = ["Total", "N2", "O2", "O", "He", "H", "Ar", "N", "AnomalousO", "NO", "Temperature"]
+
+
+def _historical_weather(dates: ArrayLike) -> tuple[NDArray, NDArray, NDArray]:
+    # Synthetic daily indices exercise the lookup path without a PyMSIS data download.
+    # This is to prevent network issues with tests in CI
+    days = np.atleast_1d(dates).astype("datetime64[D]")
+    index = (days - POINT["time"].astype("datetime64[D]")).astype(int)
+    flux = np.array([73.0, 89.0])
+    average = np.array([83.0, 84.0])
+    activity = np.array([[6, 7, 8, 9, 10, 11, 12], [12, 11, 10, 9, 8, 7, 6]])
+    return flux[index], average[index], activity[index]
 
 
 def reference(time, lat, lon, alt, f107=None, f107s=None, aps=None, **kwargs):
@@ -30,12 +42,14 @@ def reference(time, lat, lon, alt, f107=None, f107s=None, aps=None, **kwargs):
 @pytest.mark.parametrize("version", [0, 2.0, 2.1])
 @pytest.mark.parametrize("mode", ["scalar", "grid", "flythrough"])
 @pytest.mark.parametrize("historical", [False, True])
-def test_direct_matches_original_all_variables(version, mode, historical):
+def test_direct_matches_original_all_variables(version, mode, historical, monkeypatch):
     kwargs = dict(POINT, version=version, geomagnetic_activity=-1)
-    if not historical:
+    if historical:
+        monkeypatch.setattr(msis, "get_f107_ap", _historical_weather)
+    else:
         kwargs.update(FIXED)
     if mode != "scalar":
-        kwargs["time"] = np.array([POINT["time"], POINT["time"] + np.timedelta64(1, "h")])
+        kwargs["time"] = np.array([POINT["time"], POINT["time"] + np.timedelta64(1, "D")])
         kwargs["alt"] = np.array([80e3, 100e3, 120e3])
     if mode == "flythrough":
         kwargs.update(lat=[67.0, 68.0], lon=[20.0, 21.0], alt=[90e3, 100e3])

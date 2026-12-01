@@ -4,11 +4,34 @@ but not too verbose in the code itself.
 """
 from __future__ import annotations
 
+import sys
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, Sequence, TypeVar
+from typing import Any, TypeVar
 
 import numpy.typing as npt
 import xarray as xr
+
+if sys.version_info >= (3, 11):
+    from enum import StrEnum
+else:
+    from enum import Enum
+
+    class StrEnum(str, Enum):
+        """Python pre-3.11 fallback for enums with explicit string values."""
+
+        __str__ = str.__str__
+
+        def __format__(self, format_spec: str) -> str:
+            return format(str(self), format_spec)
+
+
+class Target(StrEnum):
+    """Targets for sputtering"""
+
+    IRON = "iron"
+    QUARTZ = "quartz"
+
 
 NDArray = npt.NDArray
 "Any ndarray"

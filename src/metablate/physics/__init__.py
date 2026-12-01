@@ -6,5 +6,6 @@ from . import (
     plasma_production,
     spheres,
     sputtering,
+    sputtering_light,
     thermal_ablation,
 )

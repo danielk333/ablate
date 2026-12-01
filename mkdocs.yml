@@ -68,6 +68,7 @@ plugins:
             show_docstring_description: true
   - mkdocs-jupyter:
       execute: true
+      execute_ignore: ["*/compare_msise90.py"]
       include_source: True
       include: ["*.py", "*.ipynb"]
       ignore: ["_wip*"]
@@ -84,7 +85,8 @@ nav:
     - calculate_gamma_lambda: examples/calculate_gamma_lambda.py
     - compare_alpha_beta_num_ablation: examples/compare_alpha_beta_num_ablation.py
     - compare_ablation_models: examples/compare_ablation_models.py
-    - compare_sputtering: examples/compare_sputtering.py
+    - Build MSISE-90 and compare with PyMSIS: examples/compare_msise90.py
+    - Compare sputtering models: examples/compare_sputtering.py
     - drag_versus_size: examples/drag_versus_size.py
     - example_ablation_model_run: examples/example_ablation_model_run.py
     - example_simple_motion: examples/example_simple_motion.py

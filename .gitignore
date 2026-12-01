@@ -1,5 +1,6 @@
 ## Docs
 public/
+site/
 
 # Static analysers
 .dmypy.json
